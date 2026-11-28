@@ -81,6 +81,42 @@ pub(crate) struct PageTokens {
     pub(crate) csrf_token: Option<String>,
 }
 
+/// Marker used by Instagram's error page to expose the minimum age of an
+/// age-restricted post.
+const RESTRICTED_AGE_MARKER: &str = "\"restricted_age\":";
+
+/// Extract the minimum age from the HTML of an age-restricted post page.
+///
+/// Instagram renders a generic error page for restricted posts. Only
+/// age-restricted pages carry a numeric `restricted_age`, while deleted or
+/// otherwise unavailable posts leave it as `null`.
+pub(crate) fn age_restriction_from_html(html: &str) -> Option<u32> {
+    let value_start = html.find(RESTRICTED_AGE_MARKER)? + RESTRICTED_AGE_MARKER.len();
+    let value_rest = &html[value_start..];
+    let digits: String = value_rest
+        .chars()
+        .take_while(|character| character.is_ascii_digit())
+        .collect();
+    digits
+        .parse()
+        .ok()
+        .filter(|restricted_age| *restricted_age > 0)
+}
+
+/// Fetch the minimum age from a post page, if the post is age restricted.
+pub(crate) async fn fetch_age_restriction(client: &Client, referer: &str) -> Option<u32> {
+    let response = client
+        .get(referer)
+        .header(USER_AGENT, PUBLIC_GRAPHQL_USER_AGENT)
+        .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.8")
+        .send()
+        .await
+        .ok()?;
+
+    let html = response.text().await.ok()?;
+    age_restriction_from_html(&html)
+}
+
 /// Fetch the tokens from the post page, which also seeds the cookie store.
 pub(crate) async fn fetch_page_tokens(client: &Client, referer: &str) -> PageTokens {
     let response = match client
@@ -364,6 +400,22 @@ mod tests {
         );
 
         assert_eq!(extract_fb_dtsg_token("<html>no token here</html>"), None);
+    }
+
+    #[test]
+    fn extracts_age_restriction_from_error_page() {
+        let html = r#"{"failure_reason":"MA","restricted_age":18,"page_type":"MEDIA"}"#;
+        assert_eq!(age_restriction_from_html(html), Some(18));
+    }
+
+    #[test]
+    fn ignores_restriction_when_age_is_null() {
+        let html = r#"{"failure_reason":null,"restricted_age":null,"page_type":"MEDIA"}"#;
+        assert_eq!(age_restriction_from_html(html), None);
+        assert_eq!(
+            age_restriction_from_html("<html>no restriction</html>"),
+            None
+        );
     }
 
     #[test]

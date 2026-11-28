@@ -1,9 +1,9 @@
 use reqwest::Client;
 use url::Url;
 
-use instagram_client::InstagramClient;
+use instagram_client::{InstagramClient, InstagramError};
 
-use crate::sources::{MediaAuthor, MediaData, MediaItem, MediaProperty, Source};
+use crate::sources::{ExtractError, MediaAuthor, MediaData, MediaItem, MediaProperty, Source};
 
 pub struct InstagramSource {
     instagram_client: InstagramClient,
@@ -57,11 +57,15 @@ impl Source for InstagramSource {
         return hostname_matches;
     }
 
-    async fn extract_media(
-        &self,
-        url: &Url,
-    ) -> Result<crate::sources::MediaData, Box<dyn std::error::Error + Send + Sync>> {
-        let instagram_post = self.instagram_client.fetch_from_url(url.as_str()).await?;
+    async fn extract_media(&self, url: &Url) -> Result<crate::sources::MediaData, ExtractError> {
+        let instagram_post = self
+            .instagram_client
+            .fetch_from_url(url.as_str())
+            .await
+            .map_err(|error| match error {
+                InstagramError::AgeRestricted { .. } => ExtractError::AgeRestricted,
+                error => ExtractError::other(error),
+            })?;
         println!("Instagram post: {:#?}", instagram_post);
 
         Ok(MediaData {
