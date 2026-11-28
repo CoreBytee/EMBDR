@@ -8,10 +8,8 @@ use twilight_model::channel::message::{
 };
 use twilight_util::builder::message::{ContainerBuilder, SeparatorBuilder, TextDisplayBuilder};
 
-use instagram_client::InstagramError;
-
 use crate::{
-    sources::Sources,
+    sources::{ExtractError, Sources},
     utility::{extract_urls::extract_urls, markdown::masked_link},
 };
 
@@ -76,14 +74,10 @@ impl EMBDR {
                     .expect("No source found for the embeddable URL (should not happen)");
 
                 let media_data_result = source.extract_media(embeddable_urls[0]).await;
-                let restricted_age = media_data_result
+                let is_age_restricted = media_data_result
                     .as_ref()
                     .err()
-                    .and_then(|error| error.downcast_ref::<InstagramError>())
-                    .and_then(|error| match error {
-                        InstagramError::AgeRestricted { restricted_age } => Some(*restricted_age),
-                        _ => None,
-                    });
+                    .is_some_and(|error| matches!(error, ExtractError::AgeRestricted));
                 if let Ok(media_data) = media_data_result {
                     println!("Media data: {:#?}", media_data);
                     if embeddable_urls.len() > 1 {
@@ -178,13 +172,10 @@ impl EMBDR {
 
                     components.push(container.build().into());
                 } else {
-                    let error_message = match restricted_age {
-                        Some(restricted_age) => format!(
-                            ":lock: This Instagram post is age restricted ({restricted_age}+) and cannot be embedded. Please view it directly on Instagram."
-                        ),
-                        None => {
-                            ":warning: Failed to extract media from the provided link.".to_string()
-                        }
+                    let error_message = if is_age_restricted {
+                        "The content of this link is age restricted".to_string()
+                    } else {
+                        ":warning: Failed to extract media from the provided link.".to_string()
                     };
 
                     components.push(
