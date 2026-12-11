@@ -50,6 +50,20 @@ mod tests {
     }
 
     #[test]
+    fn extracts_shortcode_from_resolved_share_url() {
+        assert_eq!(
+            extract_shortcode(
+                "https://www.instagram.com/reel/Dg0EQc4IWi1/?hvrq=MTBnczI3cTBxMWMzaA%3D%3D"
+            ),
+            "Dg0EQc4IWi1"
+        );
+        assert_eq!(
+            extract_shortcode("https://www.instagram.com/share/reel/Dg0EQc4IWi1/"),
+            "Dg0EQc4IWi1"
+        );
+    }
+
+    #[test]
     fn decodes_shortcode_to_media_id() {
         assert_eq!(
             media_id_from_shortcode("Df1qX-atfxJ"),
