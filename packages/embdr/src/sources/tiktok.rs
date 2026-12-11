@@ -3,7 +3,7 @@ use url::Url;
 
 use tiktok_client::TiktokClient;
 
-use crate::sources::{MediaAuthor, MediaData, MediaItem, MediaProperty, Source};
+use crate::sources::{ExtractError, MediaAuthor, MediaData, MediaItem, MediaProperty, Source};
 
 pub struct TiktokSource {
     tiktok_client: TiktokClient,
@@ -153,11 +153,12 @@ impl Source for TiktokSource {
         return hostname_matches;
     }
 
-    async fn extract_media(
-        &self,
-        url: &Url,
-    ) -> Result<crate::sources::MediaData, Box<dyn std::error::Error + Send + Sync>> {
-        let tiktok_post = self.tiktok_client.fetch_from_url(url.as_str()).await?;
+    async fn extract_media(&self, url: &Url) -> Result<crate::sources::MediaData, ExtractError> {
+        let tiktok_post = self
+            .tiktok_client
+            .fetch_from_url(url.as_str())
+            .await
+            .map_err(ExtractError::other)?;
 
         let (description, likes, comments, reposts) = parse_tiktok_stats(&tiktok_post.content);
 

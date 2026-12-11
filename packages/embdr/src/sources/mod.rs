@@ -8,6 +8,21 @@ mod instagram;
 mod reddit;
 mod tiktok;
 
+#[derive(Debug, thiserror::Error)]
+pub enum ExtractError {
+    #[error("The content of this link is age restricted")]
+    AgeRestricted,
+
+    #[error(transparent)]
+    Other(#[from] Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl ExtractError {
+    pub fn other(error: impl std::error::Error + Send + Sync + 'static) -> Self {
+        Self::Other(Box::new(error))
+    }
+}
+
 #[allow(dead_code)]
 #[async_trait::async_trait]
 pub trait Source {
@@ -27,10 +42,7 @@ pub trait Source {
     fn predicate(&self, url: &Url) -> bool;
 
     /// Returns the media data for the given URL.
-    async fn extract_media(
-        &self,
-        url: &Url,
-    ) -> Result<MediaData, Box<dyn std::error::Error + Send + Sync>>;
+    async fn extract_media(&self, url: &Url) -> Result<MediaData, ExtractError>;
 }
 
 pub fn get_sources() -> Sources {

@@ -2,7 +2,9 @@ use url::Url;
 
 use reddit_client::RedditClient;
 
-use crate::sources::{MediaAuthor, MediaCommunity, MediaData, MediaItem, MediaProperty, Source};
+use crate::sources::{
+    ExtractError, MediaAuthor, MediaCommunity, MediaData, MediaItem, MediaProperty, Source,
+};
 
 pub struct RedditSource {
     reddit_client: RedditClient,
@@ -49,11 +51,12 @@ impl Source for RedditSource {
         return hostname_matches && is_reddit_path;
     }
 
-    async fn extract_media(
-        &self,
-        url: &Url,
-    ) -> Result<MediaData, Box<dyn std::error::Error + Send + Sync>> {
-        let reddit_post = self.reddit_client.fetch_from_url(url.as_str()).await?;
+    async fn extract_media(&self, url: &Url) -> Result<MediaData, ExtractError> {
+        let reddit_post = self
+            .reddit_client
+            .fetch_from_url(url.as_str())
+            .await
+            .map_err(ExtractError::other)?;
 
         let description = reddit_post.selftext.filter(|text| !text.is_empty());
 

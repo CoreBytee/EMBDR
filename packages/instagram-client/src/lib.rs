@@ -23,7 +23,9 @@ use crate::constants::{
     FRIENDLY_NAME_FETCH_LOGGED_OUT_MEDIA, FRIENDLY_NAME_FETCH_MEDIA, PUBLIC_GRAPHQL_USER_AGENT,
 };
 use crate::parse::{parse_logged_out_media_response, parse_shortcode_media_response};
-use crate::request::{PageTokens, fetch_page_tokens, graphql_post, public_graphql_post};
+use crate::request::{
+    PageTokens, fetch_age_restriction, fetch_page_tokens, graphql_post, public_graphql_post,
+};
 use crate::shortcode::media_id_from_shortcode;
 
 // ---------------------------------------------------------------------------
@@ -130,12 +132,21 @@ impl InstagramClient {
         )
         .await;
 
-        match response {
-            Ok(response) => match parse_shortcode_media_response(&response, shortcode) {
-                Ok(post) => Ok(post),
-                Err(fallback_error) => Err(logged_out_error.unwrap_or(fallback_error)),
-            },
-            Err(fallback_error) => Err(logged_out_error.unwrap_or(fallback_error)),
+        let result = match response {
+            Ok(response) => parse_shortcode_media_response(&response, shortcode),
+            Err(fallback_error) => Err(fallback_error),
+        };
+
+        match result {
+            Ok(post) => Ok(post),
+            Err(fallback_error) => {
+                if let Some(restricted_age) =
+                    fetch_age_restriction(&self.http_client, &referer).await
+                {
+                    return Err(InstagramError::AgeRestricted { restricted_age });
+                }
+                Err(logged_out_error.unwrap_or(fallback_error))
+            }
         }
     }
 
