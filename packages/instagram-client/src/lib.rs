@@ -19,8 +19,8 @@ use serde_json::json;
 use tokio::sync::OnceCell;
 
 use crate::constants::{
-    BASE_URL, DEFAULT_USER_AGENT, DOC_ID_FETCH_LOGGED_OUT_MEDIA, DOC_ID_FETCH_MEDIA,
-    DOC_ID_FETCH_PLAY_COUNT, FRIENDLY_NAME_FETCH_LOGGED_OUT_MEDIA, FRIENDLY_NAME_FETCH_MEDIA,
+    BASE_URL, DOC_ID_FETCH_LOGGED_OUT_MEDIA, DOC_ID_FETCH_MEDIA, DOC_ID_FETCH_PLAY_COUNT,
+    FRIENDLY_NAME_FETCH_LOGGED_OUT_MEDIA, FRIENDLY_NAME_FETCH_MEDIA, PUBLIC_GRAPHQL_USER_AGENT,
 };
 use crate::parse::{parse_logged_out_media_response, parse_shortcode_media_response};
 use crate::request::{PageTokens, fetch_page_tokens, graphql_post, public_graphql_post};
@@ -183,7 +183,12 @@ impl InstagramClient {
         Ok(None)
     }
 
-    /// Resolve a short share URL (`/share/p/...`) to its canonical form.
+    /// Resolve a short share URL (`/share/...`) to its canonical form.
+    ///
+    /// Instagram only answers share links with a redirect to the canonical
+    /// `/reel/`, `/p/`, or `/tv/` URL for the Safari user agent. Desktop
+    /// Chrome is served a generic 200 JavaScript shell that never redirects,
+    /// which used to leave the URL unresolved and produce an empty shortcode.
     pub async fn resolve_share(&self, url: &str) -> Result<String> {
         if !url.contains("/share/") {
             return Ok(url.to_string());
@@ -191,12 +196,17 @@ impl InstagramClient {
         let response = self
             .http_client
             .get(url)
-            .header(USER_AGENT, DEFAULT_USER_AGENT)
+            .header(USER_AGENT, PUBLIC_GRAPHQL_USER_AGENT)
             .send()
-            .await?;
+            .await
+            .map_err(|_| InstagramError::ShareUrlResolveFailed)?;
 
         // reqwest follows redirects by default; the final URL is the resolved one.
-        Ok(response.url().to_string())
+        let resolved_url = response.url().to_string();
+        if resolved_url.contains("/share/") {
+            return Err(InstagramError::ShareUrlResolveFailed);
+        }
+        Ok(resolved_url)
     }
 
     /// Convenience: fetch media from a raw Instagram URL (handles share
