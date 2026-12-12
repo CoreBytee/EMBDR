@@ -4,6 +4,7 @@ version = "0.0.0"
 edition = "2024"
 
 [dependencies]
+dumpert-client.workspace = true
 instagram-client.workspace = true
 reddit-client.workspace = true
 tiktok-client.workspace = true

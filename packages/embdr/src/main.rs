@@ -156,6 +156,9 @@ impl EMBDR {
                                 sources::MediaProperty::RepostCount(count) => {
                                     format!("{} {}", property.emoji(), count)
                                 }
+                                sources::MediaProperty::Views(count) => {
+                                    format!("{} {}", property.emoji(), count)
+                                }
                             })
                             .collect::<Vec<_>>()
                             .join(" • ");

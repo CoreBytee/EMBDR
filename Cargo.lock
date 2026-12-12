@@ -251,6 +251,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dumpert-client"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "ego-tree"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -262,6 +275,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "dotenvy",
+ "dumpert-client",
  "emojis",
  "instagram-client",
  "reddit-client",
