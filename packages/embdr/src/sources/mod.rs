@@ -1,9 +1,11 @@
 use url::Url;
 
+use crate::sources::dumpert::DumpertSource;
 use crate::sources::instagram::InstagramSource;
 use crate::sources::reddit::RedditSource;
 use crate::sources::tiktok::TiktokSource;
 
+mod dumpert;
 mod instagram;
 mod reddit;
 mod tiktok;
@@ -47,6 +49,7 @@ pub trait Source {
 
 pub fn get_sources() -> Sources {
     vec![
+        Box::new(DumpertSource::new()),
         Box::new(InstagramSource::new()),
         Box::new(RedditSource::new()),
         Box::new(TiktokSource::new()),
@@ -91,6 +94,7 @@ pub enum MediaProperty {
     LikeCount(u64),
     CommentCount(u64),
     RepostCount(u64),
+    Views(u64),
 }
 
 impl MediaProperty {
@@ -100,6 +104,7 @@ impl MediaProperty {
             MediaProperty::LikeCount(_) => "❤️".to_string(),
             MediaProperty::CommentCount(_) => "💬".to_string(),
             MediaProperty::RepostCount(_) => "🔁".to_string(),
+            MediaProperty::Views(_) => "👁️".to_string(),
         }
     }
 }

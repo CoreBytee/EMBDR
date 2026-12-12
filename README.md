@@ -4,7 +4,7 @@ EMBDR is a Discord bot written in Rust that provides better embeds for social me
 
 ## Features
 
-- Detects Instagram, Reddit, and TikTok links in Discord messages
+- Detects Instagram, Reddit, TikTok, and Dumpert links in Discord messages
 - Replies with custom embeds containing playable videos/images, author information, community info, and post statistics
 - Extensible source system for adding support for additional platforms
 
@@ -13,6 +13,7 @@ EMBDR is a Discord bot written in Rust that provides better embeds for social me
 EMBDR is organised as a Cargo workspace with the following packages:
 
 - **`packages/embdr`** — The main Discord bot. Connects to the Discord gateway, listens for messages, and replies with rich embeds.
+- **`packages/dumpert-client`** — A standalone Rust library for interacting with the Dumpert mobile API. Fetches item info and the latest uploads.
 - **`packages/instagram-client`** — A standalone Rust library for interacting with Instagram's GraphQL API. Handles CSRF token management, shortcode extraction, and media fetching.
 - **`packages/reddit-client`** — A standalone Rust library for fetching Reddit post data via vxReddit's embed pages.
 - **`packages/tiktok-client`** — A standalone Rust library for fetching TikTok post data via the tnktok API.
