@@ -74,10 +74,6 @@ impl EMBDR {
                     .expect("No source found for the embeddable URL (should not happen)");
 
                 let media_data_result = source.extract_media(embeddable_urls[0]).await;
-                let is_age_restricted = media_data_result
-                    .as_ref()
-                    .err()
-                    .is_some_and(|error| matches!(error, ExtractError::AgeRestricted));
                 if let Ok(media_data) = media_data_result {
                     println!("Media data: {:#?}", media_data);
                     if embeddable_urls.len() > 1 {
@@ -171,11 +167,20 @@ impl EMBDR {
                     }
 
                     components.push(container.build().into());
-                } else {
-                    let error_message = if is_age_restricted {
-                        "The content of this link is age restricted".to_string()
-                    } else {
-                        ":warning: Failed to extract media from the provided link.".to_string()
+                } else if let Err(error) = media_data_result {
+                    let error_message = match &error {
+                        ExtractError::AgeRestricted => {
+                            "The content of this link is age restricted".to_string()
+                        }
+                        ExtractError::InvalidUrl => {
+                            ":warning: This link does not point to a valid post.".to_string()
+                        }
+                        ExtractError::Unavailable => {
+                            ":warning: This post is unavailable.".to_string()
+                        }
+                        ExtractError::Other(_) => {
+                            ":warning: Failed to extract media from the provided link.".to_string()
+                        }
                     };
 
                     components.push(
@@ -186,7 +191,7 @@ impl EMBDR {
                     );
 
                     tracing::error!(
-                        error = ?media_data_result.unwrap_err(),
+                        error = ?error,
                         link = ?embeddable_urls[0],
                         "Failed to extract media from the provided link"
                     );

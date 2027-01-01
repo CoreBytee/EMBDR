@@ -13,6 +13,12 @@ pub enum ExtractError {
     #[error("The content of this link is age restricted")]
     AgeRestricted,
 
+    #[error("This link does not point to a valid post")]
+    InvalidUrl,
+
+    #[error("This post is unavailable")]
+    Unavailable,
+
     #[error(transparent)]
     Other(#[from] Box<dyn std::error::Error + Send + Sync>),
 }

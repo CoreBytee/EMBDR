@@ -1,6 +1,6 @@
 use url::Url;
 
-use reddit_client::RedditClient;
+use reddit_client::{RedditClient, RedditError};
 
 use crate::sources::{
     ExtractError, MediaAuthor, MediaCommunity, MediaData, MediaItem, MediaProperty, Source,
@@ -56,7 +56,11 @@ impl Source for RedditSource {
             .reddit_client
             .fetch_from_url(url.as_str())
             .await
-            .map_err(ExtractError::other)?;
+            .map_err(|error| match error {
+                RedditError::InvalidUrl => ExtractError::InvalidUrl,
+                RedditError::PostUnavailable => ExtractError::Unavailable,
+                error => ExtractError::other(error),
+            })?;
 
         let description = reddit_post.selftext.filter(|text| !text.is_empty());
 

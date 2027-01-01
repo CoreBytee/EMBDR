@@ -2,6 +2,7 @@ use reqwest::header::{HeaderMap, USER_AGENT};
 use reqwest::{Client, StatusCode};
 use scraper::{Html, Selector};
 use thiserror::Error;
+use url::Url;
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -14,6 +15,12 @@ pub enum RedditError {
 
     #[error("API returned no data for URL: {url}")]
     NoData { url: String },
+
+    #[error("Invalid Reddit URL")]
+    InvalidUrl,
+
+    #[error("Reddit post is unavailable")]
+    PostUnavailable,
 
     #[error("Unexpected response with status {status}: {body}")]
     UnexpectedResponse { status: StatusCode, body: String },
@@ -70,16 +77,76 @@ const BOT_USER_AGENT: &str = "Discordbot/2.0";
 
 /// Extract the post ID from various Reddit URL formats.
 pub fn extract_post_id(url: &str) -> Option<String> {
-    let parts: Vec<&str> = url.split('/').collect();
-    let comments_idx = parts.iter().position(|s| *s == "comments")?;
-    let post_id = parts.get(comments_idx + 1)?;
+    let parsed_url = Url::parse(url).ok()?;
+    extract_post_id_from_path(parsed_url.path())
+}
+
+fn extract_post_id_from_path(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let comments_index = parts.iter().position(|part| *part == "comments")?;
+    let post_id = *parts.get(comments_index + 1)?;
+    if post_id.is_empty() {
+        return None;
+    }
     Some(post_id.to_string())
 }
 
-fn strip_reddit_domain(url: &str) -> &str {
-    url.trim_start_matches("https://www.reddit.com")
-        .trim_start_matches("https://reddit.com")
-        .trim_start_matches("https://old.reddit.com")
+fn is_reddit_hostname(hostname: &str) -> bool {
+    matches!(hostname, "www.reddit.com" | "reddit.com" | "old.reddit.com")
+}
+
+fn has_share_segment(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    parts.iter().enumerate().any(|(index, part)| {
+        *part == "s" && parts.get(index + 1).is_some_and(|next| !next.is_empty())
+    })
+}
+
+enum RedditUrlTarget {
+    PostPath { path: String },
+    ShareUrl { url: String },
+}
+
+fn classify_reddit_url(url: &str) -> Result<RedditUrlTarget> {
+    let parsed_url = Url::parse(url).map_err(|_| RedditError::InvalidUrl)?;
+    let hostname = parsed_url.host_str().ok_or(RedditError::InvalidUrl)?;
+    if !is_reddit_hostname(hostname) {
+        return Err(RedditError::InvalidUrl);
+    }
+
+    if extract_post_id_from_path(parsed_url.path()).is_some() {
+        return Ok(RedditUrlTarget::PostPath {
+            path: parsed_url.path().to_string(),
+        });
+    }
+
+    if has_share_segment(parsed_url.path()) {
+        return Ok(RedditUrlTarget::ShareUrl {
+            url: parsed_url.to_string(),
+        });
+    }
+
+    Err(RedditError::InvalidUrl)
+}
+
+fn resolved_post_path(resolved_url: &Url) -> Result<String> {
+    let hostname = resolved_url.host_str().ok_or(RedditError::InvalidUrl)?;
+    if !is_reddit_hostname(hostname) {
+        return Err(RedditError::InvalidUrl);
+    }
+    if extract_post_id_from_path(resolved_url.path()).is_none() {
+        return Err(RedditError::InvalidUrl);
+    }
+    Ok(resolved_url.path().to_string())
+}
+
+fn truncate_response_body(body: &str) -> String {
+    const MAXIMUM_BODY_LENGTH: usize = 300;
+    if body.chars().count() <= MAXIMUM_BODY_LENGTH {
+        return body.to_string();
+    }
+    let truncated: String = body.chars().take(MAXIMUM_BODY_LENGTH).collect();
+    format!("{}…", truncated)
 }
 
 // ---------------------------------------------------------------------------
@@ -112,9 +179,25 @@ impl RedditClient {
         Self { http_client }
     }
 
+    /// Resolve a Reddit URL (including share links) to a canonical post path.
+    async fn resolve_post_path(&self, url: &str) -> Result<String> {
+        match classify_reddit_url(url)? {
+            RedditUrlTarget::PostPath { path } => Ok(path),
+            RedditUrlTarget::ShareUrl { url: share_url } => {
+                let response = self
+                    .http_client
+                    .get(&share_url)
+                    .send()
+                    .await
+                    .map_err(|_| RedditError::InvalidUrl)?;
+                resolved_post_path(response.url())
+            }
+        }
+    }
+
     /// Fetch post data from a Reddit URL via vxReddit's embed page.
     pub async fn fetch_from_url(&self, url: &str) -> Result<RedditPost> {
-        let path = strip_reddit_domain(url);
+        let path = self.resolve_post_path(url).await?;
         let vx_url = format!("{}{}", VXREDDIT_BASE_URL, path);
 
         let max_retries = 3;
@@ -141,7 +224,11 @@ impl RedditClient {
                 continue;
             }
 
-            let body = response.text().await.unwrap_or_default();
+            if status == StatusCode::NOT_FOUND || status == StatusCode::GONE {
+                return Err(RedditError::PostUnavailable);
+            }
+
+            let body = truncate_response_body(&response.text().await.unwrap_or_default());
             return Err(RedditError::UnexpectedResponse { status, body });
         }
 
@@ -194,6 +281,15 @@ fn parse_embed_page(html: &str, original_url: &str) -> Result<RedditPost> {
         if let Some(link) = document.select(&sel).next() {
             oembed_title = link.attr("title").map(|s| s.to_string());
         }
+    }
+
+    // Detect vxReddit error pages, which are served with a 200 status but have
+    // no post metadata.
+    if og_site_name.is_none() {
+        if og_description.as_deref() == Some("Invalid post path") {
+            return Err(RedditError::InvalidUrl);
+        }
+        return Err(RedditError::PostUnavailable);
     }
 
     // Determine the actual post title:
@@ -343,18 +439,92 @@ mod tests {
     }
 
     #[test]
-    fn test_strip_reddit_domain() {
+    fn test_classify_reddit_url() {
+        for url in [
+            "https://www.reddit.com/r/rust/comments/abc123/",
+            "https://old.reddit.com/r/rust/comments/abc123/",
+            "https://reddit.com/r/rust/comments/abc123/",
+        ] {
+            match classify_reddit_url(url).unwrap() {
+                RedditUrlTarget::PostPath { path } => {
+                    assert_eq!(path, "/r/rust/comments/abc123/");
+                }
+                RedditUrlTarget::ShareUrl { .. } => panic!("expected post path for {url}"),
+            }
+        }
+
+        match classify_reddit_url("https://www.reddit.com/r/rust/s/abcdef/").unwrap() {
+            RedditUrlTarget::ShareUrl { url } => {
+                assert_eq!(url, "https://www.reddit.com/r/rust/s/abcdef/");
+            }
+            RedditUrlTarget::PostPath { .. } => panic!("expected share URL"),
+        }
+    }
+
+    #[test]
+    fn test_classify_reddit_url_rejects_invalid_paths() {
+        assert!(matches!(
+            classify_reddit_url("https://www.reddit.com/r/rust/comments/"),
+            Err(RedditError::InvalidUrl)
+        ));
+        assert!(matches!(
+            classify_reddit_url("https://www.reddit.com/r/rust/"),
+            Err(RedditError::InvalidUrl)
+        ));
+        assert!(matches!(
+            classify_reddit_url("https://example.com/r/rust/comments/abc123/"),
+            Err(RedditError::InvalidUrl)
+        ));
+    }
+
+    #[test]
+    fn test_resolved_post_path() {
+        let resolved =
+            Url::parse("https://www.reddit.com/r/rust/comments/abc123/title/?utm_source=share")
+                .unwrap();
         assert_eq!(
-            strip_reddit_domain("https://www.reddit.com/r/rust/comments/abc123/"),
-            "/r/rust/comments/abc123/"
+            resolved_post_path(&resolved).unwrap(),
+            "/r/rust/comments/abc123/title/"
         );
-        assert_eq!(
-            strip_reddit_domain("https://old.reddit.com/r/rust/comments/abc123/"),
-            "/r/rust/comments/abc123/"
-        );
-        assert_eq!(
-            strip_reddit_domain("https://reddit.com/r/rust/comments/abc123/"),
-            "/r/rust/comments/abc123/"
-        );
+
+        let unresolved = Url::parse("https://www.reddit.com/r/rust/").unwrap();
+        assert!(matches!(
+            resolved_post_path(&unresolved),
+            Err(RedditError::InvalidUrl)
+        ));
+
+        let external = Url::parse("https://example.com/r/rust/comments/abc123/").unwrap();
+        assert!(matches!(
+            resolved_post_path(&external),
+            Err(RedditError::InvalidUrl)
+        ));
+    }
+
+    #[test]
+    fn test_parse_embed_page_error_pages() {
+        let invalid_path_html = r#"
+            <html><head>
+                <meta property="og:title" content="vxReddit" />
+                <meta property="og:description" content="Invalid post path" />
+            </head></html>
+        "#;
+        assert!(matches!(
+            parse_embed_page(invalid_path_html, "https://www.reddit.com/r/rust/comments/"),
+            Err(RedditError::InvalidUrl)
+        ));
+
+        let failed_html = r#"
+            <html><head>
+                <meta property="og:title" content="vxReddit" />
+                <meta property="og:description" content="Failed to get data from Reddit" />
+            </head></html>
+        "#;
+        assert!(matches!(
+            parse_embed_page(
+                failed_html,
+                "https://www.reddit.com/r/rust/comments/zzzzzz/"
+            ),
+            Err(RedditError::PostUnavailable)
+        ));
     }
 }
