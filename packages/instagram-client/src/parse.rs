@@ -19,12 +19,42 @@ fn logged_out_media_node(response: &serde_json::Value) -> Option<&serde_json::Va
     media.get("media_type").map(|_| media)
 }
 
+/// `gating_ruling.gating_type` value Instagram uses for age-restricted media.
+const AGE_RESTRICTED_GATING_TYPE: i64 = 3;
+
+/// Returns true when the response's gating ruling marks the media as age restricted.
+fn is_age_restricted_gating_ruling(response: &serde_json::Value) -> bool {
+    let Some(ruling) = response.pointer("/data/xig_polaris_media/gating_ruling") else {
+        return false;
+    };
+
+    if ruling
+        .get("gating_type")
+        .and_then(serde_json::Value::as_i64)
+        == Some(AGE_RESTRICTED_GATING_TYPE)
+    {
+        return true;
+    }
+
+    ["title", "description"].into_iter().any(|key| {
+        ruling
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|text| text.to_ascii_lowercase().contains("age-restricted"))
+    })
+}
+
 /// Parse a media-ID GraphQL response into a post.
 pub(crate) fn parse_logged_out_media_response(
     response: &serde_json::Value,
     shortcode: &str,
 ) -> Result<InstagramPost> {
     let Some(node) = logged_out_media_node(response) else {
+        if is_age_restricted_gating_ruling(response) {
+            return Err(InstagramError::AgeRestricted {
+                restricted_age: None,
+            });
+        }
         if let Some(error) = graphql_error_from_response(response) {
             return Err(error);
         }
@@ -262,6 +292,68 @@ mod tests {
         assert_eq!(post.media_items[0].url(), "https://example.com/first.jpg");
         assert_eq!(post.media_items[1].url(), "https://example.com/second.mp4");
         assert!(has_complete_media(&post));
+    }
+
+    #[test]
+    fn detects_age_restricted_gating_ruling() {
+        let payload = json!({
+            "data": {"xig_polaris_media": {
+                "__typename": "XIGPolarisVideoMedia",
+                "pk": "4049381793575897620",
+                "code": "DgyS0lmBooU",
+                "if_not_gated_logged_out": null,
+                "gating_ruling": {
+                    "gating_type": 3,
+                    "description": "This content is age-restricted based on your age or account settings.",
+                    "title": "Age-restricted content"
+                }
+            }}
+        });
+
+        assert!(matches!(
+            parse_logged_out_media_response(&payload, "DgyS0lmBooU"),
+            Err(InstagramError::AgeRestricted {
+                restricted_age: None
+            })
+        ));
+    }
+
+    #[test]
+    fn detects_age_restriction_from_gating_ruling_text() {
+        let payload = json!({
+            "data": {"xig_polaris_media": {
+                "if_not_gated_logged_out": null,
+                "gating_ruling": {
+                    "gating_type": 99,
+                    "title": "Age-restricted content"
+                }
+            }}
+        });
+
+        assert!(matches!(
+            parse_logged_out_media_response(&payload, "DgyS0lmBooU"),
+            Err(InstagramError::AgeRestricted {
+                restricted_age: None
+            })
+        ));
+    }
+
+    #[test]
+    fn ignores_non_age_gating_ruling() {
+        let payload = json!({
+            "data": {"xig_polaris_media": {
+                "if_not_gated_logged_out": null,
+                "gating_ruling": {
+                    "gating_type": 2,
+                    "title": "Some other restriction"
+                }
+            }}
+        });
+
+        assert!(matches!(
+            parse_logged_out_media_response(&payload, "DgyS0lmBooU"),
+            Err(InstagramError::NoItems { .. })
+        ));
     }
 
     #[test]

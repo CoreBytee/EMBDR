@@ -21,8 +21,14 @@ pub enum InstagramError {
     #[error("Rate limited by Instagram")]
     RateLimited,
 
-    #[error("Instagram post is age restricted (minimum age {restricted_age})")]
-    AgeRestricted { restricted_age: u32 },
+    #[error(
+        "Instagram post is age restricted{}",
+        restricted_age
+            .as_ref()
+            .map(|age| format!(" (minimum age {age})"))
+            .unwrap_or_default()
+    )]
+    AgeRestricted { restricted_age: Option<u32> },
 
     #[error("Failed to resolve share URL")]
     ShareUrlResolveFailed,

@@ -140,11 +140,25 @@ impl InstagramClient {
         match result {
             Ok(post) => Ok(post),
             Err(fallback_error) => {
+                let logged_out_age_restricted =
+                    matches!(logged_out_error, Some(InstagramError::AgeRestricted { .. }));
+                let fallback_age_restricted =
+                    matches!(fallback_error, InstagramError::AgeRestricted { .. });
+
                 if let Some(restricted_age) =
                     fetch_age_restriction(&self.http_client, &referer).await
                 {
-                    return Err(InstagramError::AgeRestricted { restricted_age });
+                    return Err(InstagramError::AgeRestricted {
+                        restricted_age: Some(restricted_age),
+                    });
                 }
+
+                if logged_out_age_restricted || fallback_age_restricted {
+                    return Err(InstagramError::AgeRestricted {
+                        restricted_age: None,
+                    });
+                }
+
                 Err(logged_out_error.unwrap_or(fallback_error))
             }
         }

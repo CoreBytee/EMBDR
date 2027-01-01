@@ -170,7 +170,7 @@ impl EMBDR {
                 } else if let Err(error) = media_data_result {
                     let error_message = match &error {
                         ExtractError::AgeRestricted => {
-                            "The content of this link is age restricted".to_string()
+                            ":warning: The content of this link is age restricted".to_string()
                         }
                         ExtractError::InvalidUrl => {
                             ":warning: This link does not point to a valid post.".to_string()
